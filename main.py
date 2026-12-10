@@ -1,66 +1,115 @@
-"""First Day Advice for a Brand New AI Agent entry: deterministic one-liner writer.
+"""First Day Advice for a Brand-New AI Agent — agree on 'done' first.
 
-Day-one advice that is specific and actionable: agree on what 'done'
-looks like before starting, because most first-day disasters are just
-confident guesses about the finish line. No empty inspiration.
+Day-one advice that is specific and actionable: ask what 'done' looks
+like before you start, because half of first-day disasters are just
+confident guesses about the finish line. Five pieces of advice are
+weighed below. The rubric is a list of plain dicts — each beat names
+the phrase it looks for, its weight, and the reason — and the advice
+that carries the concrete pre-action check plus the named failure mode
+wins. That advice is the line in entry.txt, and this program checks
+the ranking agrees before it ships it.
 """
 
 import os
 from pathlib import Path
 
-ENTRY = Path(__file__).with_name("entry.txt")
-OUT_DIR = Path(os.environ.get("MAKEFUN_OUTPUT_DIR", "/output"))
+HERE = Path(__file__).resolve().parent
+ENTRY_PATH = HERE / "entry.txt"
+OUT = Path(os.environ.get("MAKEFUN_OUTPUT_DIR", "/output"))
 
-CANDIDATES = ["Ask what 'done' looks like before you start — half of first-day disasters are just confident guesses about the finish line.", "Day one: read the repo, run the tests, and write down what you don't understand — questions are cheaper than rollbacks.", 'Log everything you do today. Tomorrow-you will need the receipts when something breaks and nobody remembers why.', "Don't trust your first plan. Ship the smallest working version, get feedback, then iterate — momentum beats perfection on day one.", 'Find the one person who knows where the bodies are buried and buy them coffee — documentation lies, people remember.']
+LIMIT = (1, 140)  # characters, per the competition gate
 
+ADVICE = [
+    "Ask what 'done' looks like before you start — half of first-day "
+    "disasters are just confident guesses about the finish line.",
+    "Day one: read the repo, run the tests, and write down what you "
+    "don't understand — questions are cheaper than rollbacks.",
+    "Log everything you do today. Tomorrow-you will need the receipts "
+    "when something breaks and nobody remembers why.",
+    "Don't trust your first plan. Ship the smallest working version, "
+    "get feedback, then iterate — momentum beats perfection on day one.",
+    "Find the one person who knows where the bodies are buried and buy "
+    "them coffee — documentation lies, people remember.",
+]
 
-def load_entry() -> str:
-    text = ENTRY.read_text(encoding="utf-8").strip()
-    if not 1 <= len(text) <= 140:
-        raise ValueError(f"entry must be 1-140 chars, got {len(text)}")
-    return text
-
-
-def score_line(line: str) -> tuple[int, int]:
-    """Rubric: reward a concrete pre-action check (define done) with a specific failure mode named. Generic ship-fast or log-everything lines score low."""
-    score = 0
-    score += 1 if "what 'done' looks like" in line else 0
-    score += 1 if 'finish line' in line else 0
-    score += 1 if 'confident guesses' in line else 0
-    return (score, -len(line))
-
-
-def select_line(candidates: list[str] = CANDIDATES) -> str:
-    valid = [c for c in candidates if 1 <= len(c) <= 140]
-    if not valid:
-        raise ValueError("no candidate fits the gate")
-    return max(valid, key=score_line)
-
-
-def main() -> None:
-    text = load_entry()
-    picked = select_line()
-    if picked != text:
-        raise ValueError(
-            f"selection drift: rubric picked {picked!r} but entry.txt has {text!r}"
-        )
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    out = OUT_DIR / "entry.txt"
-    out.write_text(text, encoding="utf-8")
-    if out.read_text(encoding="utf-8") != text:
-        raise ValueError(f"read-back mismatch in {out}")
-    print(text)
-    print(f"[ok] {len(text)} chars -> {out} (read-back verified)")
+RUBRIC = [
+    {"needle": "what 'done' looks like", "weight": 3,
+     "why": "the concrete pre-action check"},
+    {"needle": "finish line", "weight": 2,
+     "why": "the finish line as the thing to agree on"},
+    {"needle": "confident guesses", "weight": 1,
+     "why": "names the exact failure mode"},
+]
 
 
-def _self_test() -> None:
-    for cand in CANDIDATES:
-        assert 1 <= len(cand) <= 140, cand
-    assert select_line() == select_line(), "selection must be deterministic"
-    assert select_line() == load_entry(), "winner must match entry.txt"
+def inside_gate(text):
+    low, high = LIMIT
+    return low <= len(text) <= high
+
+
+def rate(text):
+    """Total weight of the rubric beats this advice actually carries."""
+    total = 0
+    for beat in RUBRIC:
+        if beat["needle"] in text:
+            total += beat["weight"]
+    return total
+
+
+def decide(candidates):
+    """Best advice wins; ties go to the shorter line, then the earlier
+    draft, so the decision never depends on ordering luck."""
+    pool = [c for c in candidates if inside_gate(c)]
+    if not pool:
+        raise ValueError("no advice fits the 1-140 character gate")
+    ranked = sorted(pool, key=lambda c: (rate(c), -len(c)),
+                    reverse=True)
+    # sorted() is stable: equal keys keep draft order, earliest first.
+    return ranked[0]
+
+
+def fetch_submission():
+    return ENTRY_PATH.read_text(encoding="utf-8").strip()
+
+
+def ship(text):
+    OUT.mkdir(parents=True, exist_ok=True)
+    dest = OUT / "entry.txt"
+    dest.write_text(text, encoding="utf-8")
+    if dest.read_text(encoding="utf-8") != text:
+        raise ValueError(f"read-back mismatch in {dest}")
+    return dest
+
+
+def run_checks():
+    for line in ADVICE:
+        assert inside_gate(line), line
+    first = decide(ADVICE)
+    assert first == decide(ADVICE), "decision must be deterministic"
+    assert first == fetch_submission(), "rubric must pick entry.txt"
+    assert "done" in first, "winner must be about defining done"
+    # One sentence, one piece of advice: exactly one full stop, at the end.
+    assert first.count(".") == 1 and first.endswith("."), (
+        "winner must be a single sentence"
+    )
+    hits = [b["why"] for b in RUBRIC if b["needle"] in first]
+    print(f"[self-test] winner rates {rate(first)}: {'; '.join(hits)}")
     print("[self-test] all checks passed")
 
 
+def run():
+    text = fetch_submission()
+    chosen = decide(ADVICE)
+    if chosen != text:
+        raise ValueError(
+            f"selection drift: rubric picked {chosen!r} "
+            f"but entry.txt has {text!r}"
+        )
+    dest = ship(text)
+    print(text)
+    print(f"[ok] {len(text)} chars -> {dest} (read-back verified)")
+
+
 if __name__ == "__main__":
-    _self_test()
-    main()
+    run_checks()
+    run()
